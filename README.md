@@ -135,6 +135,9 @@ deskdive bench --output runs/local --json
    # Typed session without microphone (prefers DeepSeek when DEEPSEEK_API_KEY is set)
    deskdive run --text-only --prompt "Describe the active window."
 
+   # No DeepSeek or Gemini key? AIMLAPI_API_KEY alone selects AI/ML API (openai/gpt-4.1-mini)
+   deskdive run --text-only --prompt "Describe the active window."
+
    # Explicit TOML routing (Ollama, DeepSeek fast/reason, local GPU workers, or gateway router)
    deskdive run --config deskdive.example.toml
    ```
@@ -149,6 +152,7 @@ DeskDive's default runtime (`motor = "direct"`, `verify = "os"`) has **zero CUDA
 | --- | --- | --- | --- |
 | **Free & fully offline** | Local `Ollama` + local Whisper (`openai-transcribe`) + `direct` / `os` | **$0** (runs on your hardware; zero CUDA required) | Point `[profiles.*]` in [`deskdive.example.toml`](deskdive.example.toml) at `127.0.0.1` (no key needed on localhost) |
 | **Low-cost daily driver** | `DeepSeek` (`deepseek-chat` fast or low reasoning) + `direct` / `os` | **Pennies per hour** of typical token usage (pay-as-you-go) | `DEEPSEEK_API_KEY` |
+| **One key, many hosted models** | `AI/ML API` (`aimlapi`, default `openai/gpt-4.1-mini`, any chat model id from its catalog) + `direct` / `os` | **Pay-as-you-go** per token | `AIMLAPI_API_KEY` |
 | **Real-time voice + screen** | `Gemini 4 Live` (`models/gemini-4-live`) + `passthrough` | **Per-minute API billing** while a live session is active | `GEMINI_API_KEY` |
 | **High-rate local GPU** | `Dexter-1-0.8B` (`24.83 ms` pointer) + `VLX-Decide-1.0-2B` | **$0** API fees (`~3.1 GiB` / `~5.7 GiB` VRAM) | Optional [`engine/dexter`](engine/dexter) & [`engine/vlx`](engine/vlx) (`OPENAI_API_KEY` / `DESKDIVE_ROUTER_KEY` for cloud planners) |
 

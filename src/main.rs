@@ -67,8 +67,9 @@ enum Command {
     /// Start an interactive session. Type quit or press Escape twice to stop.
     ///
     /// With no configuration file, voice uses Gemini Live when available.
-    /// Typed sessions prefer DeepSeek. Set GEMINI_API_KEY or DEEPSEEK_API_KEY
-    /// in your environment or ~/.config/deskdive/env. The selected model
+    /// Typed sessions prefer DeepSeek. Set GEMINI_API_KEY or DEEPSEEK_API_KEY,
+    /// or AIMLAPI_API_KEY for AI/ML API when neither is set, in your
+    /// environment or ~/.config/deskdive/env. The selected model
     /// receives your commands and screen captures when a display is connected.
     #[command(after_help = examples!("run", "run --text-only --prompt \"Describe the active window.\""))]
     Run {
@@ -406,7 +407,7 @@ async fn execute(cli: Cli) -> Result<(), Error> {
         } => {
             if config.routing.brain == "disabled" {
                 eprintln!(
-                    "No brain selected. Set DEEPSEEK_API_KEY or GEMINI_API_KEY, or choose a profile with --config."
+                    "No brain selected. Set DEEPSEEK_API_KEY, GEMINI_API_KEY or AIMLAPI_API_KEY (AI/ML API), or choose a profile with --config."
                 );
             }
             let control = session(desktop, models, headless, !text_only, hud).await?;
