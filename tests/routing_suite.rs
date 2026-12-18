@@ -548,6 +548,7 @@ async fn reloading_toml_switches_cloud_and_local_adapters_behind_identical_brain
         "openai-compat",
         "openai-responses",
         "cerebras",
+        "aimlapi",
         "anthropic",
         "ollama",
     ] {
@@ -571,6 +572,11 @@ async fn reloading_toml_switches_cloud_and_local_adapters_behind_identical_brain
         ),
         (
             "cerebras",
+            "chat/completions",
+            r#"{"choices":[{"message":{"content":"same"}}]}"#,
+        ),
+        (
+            "aimlapi",
             "chat/completions",
             r#"{"choices":[{"message":{"content":"same"}}]}"#,
         ),
@@ -604,6 +610,39 @@ async fn reloading_toml_switches_cloud_and_local_adapters_behind_identical_brain
             [BrainEvent::TextDelta("same".into()), BrainEvent::Finished]
         );
     }
+}
+
+#[tokio::test]
+async fn aimlapi_profile_on_another_host_sends_no_credentials() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let config = RoutingConfig::from_toml_str(&format!(
+        "[routing]\nspeech='disabled'\nbrain='fast'\nmotor='direct'\nverify='os'\n\
+         [profiles.fast]\nadapter='aimlapi'\nmodel='fixture'\nendpoint='{endpoint}'\n"
+    ))
+    .unwrap();
+    // AIMLAPI_API_KEY is not set here: building succeeds only because a
+    // non-AI/ML API host never asks for that key.
+    let models = build_models(&config).unwrap();
+    let request = models.brain.open(
+        ctx(),
+        stream::iter([BrainInput::Text("ping".into())]).boxed(),
+    );
+    let server = async {
+        let (socket, header, _) = read_request(&listener, "chat/completions").await;
+        assert!(!header.to_ascii_lowercase().contains("authorization"));
+        respond(
+            socket,
+            "application/x-ndjson",
+            r#"{"choices":[{"message":{"content":"same"}}]}"#,
+        )
+        .await;
+    };
+    let (_, output) = tokio::join!(server, request.try_collect::<Vec<_>>());
+    assert_eq!(
+        output.unwrap(),
+        [BrainEvent::TextDelta("same".into()), BrainEvent::Finished]
+    );
 }
 
 #[tokio::test]

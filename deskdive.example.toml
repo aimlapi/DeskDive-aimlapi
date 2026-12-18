@@ -35,6 +35,13 @@ thinking = true
 reasoning_effort = "low"
 api_key_env = "DEEPSEEK_API_KEY"
 
+# Select "aimlapi" to use AI/ML API (keys: https://aimlapi.com/app/keys).
+# Any chat model id from https://api.aimlapi.com/v1/models works here.
+[profiles.aimlapi]
+adapter = "aimlapi"
+model = "openai/gpt-4.1-mini"
+api_key_env = "AIMLAPI_API_KEY"
+
 # Keep one local GPU worker running at a time.
 # Qwen led marker calibration but missed all four dialog controls.
 # Use direct coordinates for known targets. Test grounding before enabling clicks.

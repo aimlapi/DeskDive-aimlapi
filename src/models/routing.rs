@@ -28,12 +28,23 @@ impl Default for RoutingConfig {
 
 impl RoutingConfig {
     /// Prefer duplex speech for voice sessions and fast chat for typed commands.
+    /// AI/ML API is only a fallback when neither DeepSeek nor Gemini has a key.
     pub fn interactive(text_only: bool) -> Self {
+        Self::interactive_with(text_only, credential_present)
+    }
+
+    fn interactive_with(text_only: bool, present: impl Fn(&str) -> bool) -> Self {
         let mut config = Self::default();
         for (name, adapter) in [("fast", "deepseek-chat"), ("live", "gemini-live")] {
             let profile = ProfileConfig::new(adapter);
-            if profile.credential_env().is_some_and(credential_present) {
+            if profile.credential_env().is_some_and(&present) {
                 config.profiles.insert(name.into(), profile);
+            }
+        }
+        if config.profiles.is_empty() {
+            let profile = ProfileConfig::new("aimlapi");
+            if profile.credential_env().is_some_and(&present) {
+                config.profiles.insert("fast".into(), profile);
             }
         }
         if config.profiles.contains_key("live") && !text_only {
@@ -103,6 +114,8 @@ fn validate(profile: &ProfileConfig) -> Result<(), ModelError> {
     Ok(())
 }
 
+const AIMLAPI_HOST: &str = "api.aimlapi.com";
+
 struct Secret(String);
 
 impl fmt::Debug for Secret {
@@ -151,6 +164,14 @@ impl ProfileConfig {
             "anthropic" => "ANTHROPIC_API_KEY",
             "cerebras" => "CEREBRAS_API_KEY",
             "aggregate" => "DESKDIVE_ROUTER_KEY",
+            // Only the AI/ML API host receives the AI/ML API key.
+            "aimlapi"
+                if self.endpoint.as_deref().is_none_or(|url| {
+                    Url::parse(url).is_ok_and(|u| u.host_str() == Some(AIMLAPI_HOST))
+                }) =>
+            {
+                "AIMLAPI_API_KEY"
+            }
             // Compatible local servers commonly run without authentication.
             // Never send the default OpenAI key to a custom compatible host.
             "openai-compat"
@@ -181,6 +202,7 @@ impl ProfileConfig {
                 | "openai-stt" => Some("https://api.openai.com/v1"),
                 "anthropic" => Some("https://api.anthropic.com/v1"),
                 "cerebras" => Some("https://api.cerebras.ai/v1"),
+                "aimlapi" => Some("https://api.aimlapi.com/v1"),
                 "ollama" => Some("http://127.0.0.1:11434"),
                 "vla-msgpack" => Some("ws://127.0.0.1:8765/ws"),
                 "systemone" | "os_then_vlx" => Some("http://127.0.0.1:8000/v1/systemone"),
@@ -363,5 +385,70 @@ mod tests {
     #[test]
     fn resolved_credentials_are_redacted() {
         assert_eq!(format!("{:?}", Secret("hidden".into())), "[REDACTED]");
+    }
+
+    fn keys(present: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |variable| present.contains(&variable)
+    }
+
+    #[test]
+    fn existing_deepseek_or_gemini_keys_keep_their_brain() {
+        for (present, brain, adapter) in [
+            (
+                &["DEEPSEEK_API_KEY", "AIMLAPI_API_KEY"][..],
+                "fast",
+                "deepseek-chat",
+            ),
+            (
+                &["GEMINI_API_KEY", "AIMLAPI_API_KEY"][..],
+                "live",
+                "gemini-live",
+            ),
+        ] {
+            let config = RoutingConfig::interactive_with(true, keys(present));
+            assert_eq!(config.routing.brain, brain);
+            assert_eq!(config.profiles.len(), 1);
+            assert_eq!(config.profiles[brain].adapter, adapter);
+        }
+    }
+
+    #[test]
+    fn aimlapi_key_alone_selects_the_aimlapi_brain() {
+        for text_only in [true, false] {
+            let config = RoutingConfig::interactive_with(text_only, keys(&["AIMLAPI_API_KEY"]));
+            assert_eq!(config.routing.brain, "fast");
+            assert_eq!(config.routing.speech, "disabled");
+            let profile = &config.profiles["fast"];
+            assert_eq!(profile.adapter, "aimlapi");
+            assert_eq!(profile.credential_env(), Some("AIMLAPI_API_KEY"));
+            assert_eq!(
+                profile.endpoint_url().unwrap(),
+                "https://api.aimlapi.com/v1"
+            );
+        }
+    }
+
+    #[test]
+    fn no_keys_leave_the_brain_disabled() {
+        let config = RoutingConfig::interactive_with(true, keys(&[]));
+        assert_eq!(config.routing.brain, "disabled");
+        assert!(config.profiles.is_empty());
+    }
+
+    #[test]
+    fn aimlapi_key_is_bound_to_the_exact_aimlapi_host() {
+        let mut profile = ProfileConfig::new("aimlapi");
+        for (endpoint, expected) in [
+            ("https://api.aimlapi.com/v1", Some("AIMLAPI_API_KEY")),
+            ("https://api.aimlapi.com.evil.example/v1", None),
+            ("https://evil.example/api.aimlapi.com/v1", None),
+            ("https://aimlapi.com/v1", None),
+            ("http://127.0.0.1:9/v1", None),
+        ] {
+            profile.endpoint = Some(endpoint.into());
+            assert_eq!(profile.credential_env(), expected, "{endpoint}");
+        }
+        profile.api_key_env = Some("MY_GATEWAY_KEY".into());
+        assert_eq!(profile.credential_env(), Some("MY_GATEWAY_KEY"));
     }
 }

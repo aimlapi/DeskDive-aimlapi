@@ -362,7 +362,7 @@ async fn missing_reasoning_or_malformed_batch_never_publishes_an_action() {
 
 #[tokio::test]
 async fn openai_and_cerebras_stream_before_the_response_finishes() {
-    for adapter in ["openai-compat", "cerebras"] {
+    for adapter in ["openai-compat", "cerebras", "aimlapi"] {
         let listener = bind().await;
         let model = brain::build(&profile(&listener, adapter), Some("test")).unwrap();
         let (release, wait) = tokio::sync::oneshot::channel();
@@ -405,6 +405,72 @@ async fn openai_and_cerebras_stream_before_the_response_finishes() {
         assert_eq!(events.try_next().await.unwrap(), Some(BrainEvent::Finished));
         server.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn aimlapi_defaults_to_a_tool_and_vision_chat_model() {
+    let listener = bind().await;
+    let mut p = profile(&listener, "aimlapi");
+    p.model = None;
+    let model = brain::build(&p, Some("test")).unwrap();
+    let server = tokio::spawn(async move {
+        let mut request = Request::read(&listener).await;
+        assert!(request.head.starts_with("POST /v1/chat/completions "));
+        let body = request.json();
+        assert_eq!(body["model"], "openai/gpt-4.1-mini");
+        assert_eq!(body["stream"], true);
+        assert!(body["tools"].as_array().is_some_and(|t| !t.is_empty()));
+        let reply = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        request.stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let events = model.open(
+        context(),
+        stream::iter([BrainInput::Text("hi".into())]).boxed(),
+    );
+    assert_eq!(
+        events.try_collect::<Vec<_>>().await.unwrap(),
+        [BrainEvent::Finished]
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn aimlapi_key_does_not_follow_a_redirect_to_another_host() {
+    let listener = bind().await;
+    let elsewhere = bind().await;
+    let target = format!(
+        "http://{}/v1/chat/completions",
+        elsewhere.local_addr().unwrap()
+    );
+    let model = brain::build(&profile(&listener, "aimlapi"), Some("private-token")).unwrap();
+    let server = tokio::spawn(async move {
+        let mut request = Request::read(&listener).await;
+        assert!(
+            request
+                .head
+                .contains("authorization: Bearer private-token\r\n")
+        );
+        let response = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n"
+        );
+        request.stream.write_all(response.as_bytes()).await.unwrap();
+    });
+    let events = model.open(
+        context(),
+        stream::iter([BrainInput::Text("hi".into())]).boxed(),
+    );
+    assert!(events.try_collect::<Vec<_>>().await.is_err());
+    server.await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), elsewhere.accept())
+            .await
+            .is_err(),
+        "the redirect target must not receive a request"
+    );
 }
 
 #[tokio::test]
